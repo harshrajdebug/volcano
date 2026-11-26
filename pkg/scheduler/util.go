@@ -22,12 +22,14 @@ limitations under the License.
 package scheduler
 
 import (
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"strings"
 
 	"gopkg.in/yaml.v2"
+	"k8s.io/klog/v2"
 
 	"volcano.sh/volcano/pkg/scheduler/conf"
 	"volcano.sh/volcano/pkg/scheduler/framework"
@@ -57,6 +59,9 @@ func UnmarshalSchedulerConf(confStr string) ([]framework.Action, []conf.Tier, []
 
 	if err := yaml.Unmarshal([]byte(confStr), schedulerConf); err != nil {
 		return nil, nil, nil, nil, err
+	}
+	for _, problem := range ValidateSchedulerConf(confStr) {
+		klog.Warningf("Scheduler configuration: %s", problem)
 	}
 	// Set default settings for each plugin if not set
 	for i, tier := range schedulerConf.Tiers {
@@ -90,6 +95,36 @@ func UnmarshalSchedulerConf(confStr string) ([]framework.Action, []conf.Tier, []
 	}
 
 	return actions, schedulerConf.Tiers, schedulerConf.Configurations, schedulerConf.MetricsConfiguration, nil
+}
+
+// ValidateSchedulerConf reports mistakes in a scheduler configuration that UnmarshalSchedulerConf
+// accepts: keys that no field of the configuration has (for example "tier" instead of "tiers", or a
+// misspelled plugin option), and plugin names that no plugin is registered under. A plugin with an
+// unknown name is skipped when the session opens, and a misspelled key leaves its setting unset.
+func ValidateSchedulerConf(confStr string) []string {
+	var problems []string
+
+	strict := &conf.SchedulerConfiguration{}
+	if err := yaml.UnmarshalStrict([]byte(confStr), strict); err != nil {
+		var typeErr *yaml.TypeError
+		if errors.As(err, &typeErr) {
+			problems = append(problems, typeErr.Errors...)
+		} else {
+			problems = append(problems, err.Error())
+		}
+	}
+
+	for i, tier := range strict.Tiers {
+		for _, plugin := range tier.Plugins {
+			if _, found := framework.GetPluginBuilder(plugin.Name); !found {
+				problems = append(problems, fmt.Sprintf("tier %d: no plugin is registered under the name %q", i, plugin.Name))
+			}
+		}
+	}
+	if strings.TrimSpace(confStr) != "" && len(strict.Tiers) == 0 {
+		problems = append(problems, "no tiers are configured, so no plugins will run")
+	}
+	return problems
 }
 
 func runSchedulerSocket() {

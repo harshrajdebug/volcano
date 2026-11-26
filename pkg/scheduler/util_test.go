@@ -253,3 +253,71 @@ tiers:
 			expectedConfigurations, configurations)
 	}
 }
+
+func TestValidateSchedulerConf(t *testing.T) {
+	tests := []struct {
+		name     string
+		conf     string
+		problems int
+	}{
+		{
+			name:     "default configuration",
+			conf:     DefaultSchedulerConf,
+			problems: 0,
+		},
+		{
+			name: "plugin with arguments",
+			conf: `
+actions: "enqueue, allocate"
+tiers:
+- plugins:
+  - name: gang
+    enablePreemptable: false
+  - name: nodeorder
+    arguments:
+      nodeaffinity.weight: 2
+`,
+			problems: 0,
+		},
+		{
+			name: "misspelled plugin option",
+			conf: `
+actions: "enqueue, allocate"
+tiers:
+- plugins:
+  - name: gang
+    enablePreemptabl: false
+`,
+			problems: 1,
+		},
+		{
+			name: "unknown plugin name",
+			conf: `
+actions: "enqueue, allocate"
+tiers:
+- plugins:
+  - name: gangg
+`,
+			problems: 1,
+		},
+		{
+			name: "tier instead of tiers",
+			conf: `
+actions: "enqueue, allocate"
+tier:
+- plugins:
+  - name: gang
+`,
+			problems: 2,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			problems := ValidateSchedulerConf(tt.conf)
+			if len(problems) != tt.problems {
+				t.Errorf("expected %d problems, got %d: %q", tt.problems, len(problems), problems)
+			}
+		})
+	}
+}
